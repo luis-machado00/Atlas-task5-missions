@@ -22,6 +22,7 @@ setup(
         'console_scripts': [
             'state_monitor = atlas_missions.state_monitor:main',
             'takeoff_land = atlas_missions.takeoff_land:main',
+            'mission1 = atlas_missions.mission1:main',  
         ],
     },
 )

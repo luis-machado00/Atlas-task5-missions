@@ -2,3 +2,5 @@ task5_ws/build/
 task5_ws/install/
 task5_ws/log/
 hello_from_container.txt
+__pycache__/
+*.pyc

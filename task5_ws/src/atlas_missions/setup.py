@@ -24,6 +24,7 @@ setup(
             'takeoff_land = atlas_missions.takeoff_land:main',
             'mission1 = atlas_missions.mission1:main',  
             'mission2 = atlas_missions.mission2:main',
+            'mission3 = atlas_missions.mission3:main',
         ],
     },
 )

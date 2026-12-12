@@ -130,8 +130,8 @@ class Mission3(CopterBase):
         self.get_logger().info('Mission running (VTOL takeoff -> plane -> VTOL land)')
 
         # Supervise: the autopilot flies; we wait until it lands and disarms
-        self.wait_until(lambda: not self.state.armed, 3600.0,
-                        'landing and disarm at the end of the mission')
+        self.wait_until(lambda: self.state.connected and not self.state.armed,
+                3600.0, 'landing and disarm at the end of the mission')
         self.get_logger().info('Mission 3 complete')
 
 

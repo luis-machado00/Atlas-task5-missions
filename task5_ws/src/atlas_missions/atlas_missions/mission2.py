@@ -56,6 +56,7 @@ class Mission2(CopterBase):
         if not self.arm():
             return
         if not self.takeoff(TAKEOFF_ALT):
+            self.land() # try to land safely if takeoff failed
             return
 
         waypoints = circle_waypoints()

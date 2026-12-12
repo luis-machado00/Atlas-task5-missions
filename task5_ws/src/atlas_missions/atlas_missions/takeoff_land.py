@@ -16,6 +16,7 @@ class TakeoffLand(CopterBase):
         if not self.arm():
             return
         if not self.takeoff(5.0):
+            self.land() # try to land safely if takeoff failed
             return
         self.get_logger().info('Hovering...')
         time.sleep(5.0)

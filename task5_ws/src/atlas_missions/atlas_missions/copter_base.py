@@ -106,19 +106,32 @@ class CopterBase(Node):
         self.get_logger().error('Could not arm')
         return False
 
-    def takeoff(self, altitude, timeout=300.0):
-        req = CommandTOL.Request()
-        req.altitude = float(altitude)
-        res = self.call(self.takeoff_cli, req)
-        if res is None or not res.success:
-            self.get_logger().error('Takeoff command rejected')
-            return False
-        self.get_logger().info(f'Taking off to {altitude} m...')
-        ok = self.wait_until(lambda: self.altitude() >= 0.95 * altitude,
-                             timeout, f'altitude {altitude} m')
-        if ok:
-            self.get_logger().info(f'Reached {self.altitude():.2f} m')
-        return ok
+    def takeoff(self, altitude, timeout=300.0, retries=3):
+         """Command a takeoff and confirm it by the STATE (altitude), not by the reply.
+         At low RTF, ArduPilot's ACK can arrive after MAVROS's timeout even though
+         the command was accepted, so a 'failed' reply alone is not trusted."""
+
+         for attempt in range(1, retries + 1):
+            req = CommandTOL.Request()
+            req.altitude = float(altitude)
+            res = self.call(self.takeoff_cli, req)
+            if res is None or not res.success:
+                self.get_logger().warn(
+                    f'Takeoff reply not confirmed (attempt {attempt}), '
+                    'checking if the drone is actually climbing...')
+            if self.wait_until(lambda: self.altitude() > 0.5, 60.0,
+                               'climb start', quiet=True):
+                self.get_logger().info(f'Taking off to {altitude} m...')
+                ok = self.wait_until(lambda: self.altitude() >= 0.95 * altitude,
+                                     timeout, f'altitude {altitude} m')
+                if ok:
+                    self.get_logger().info(f'Reached {self.altitude():.2f} m')
+                return ok
+            if not self.state.armed:
+                self.get_logger().error('Disarmed before takeoff (auto-disarm)')
+                return False
+         self.get_logger().error('Takeoff failed after retries')
+         return False
 
     def goto(self, x, y, z, yaw=None, tol=0.5, timeout=300.0):
         """Fly to (x, y, z) in the local ENU frame (x=East, y=North, z=Up), metres.
@@ -146,16 +159,20 @@ class CopterBase(Node):
         self.get_logger().error(f'Timeout going to ({x}, {y}, {z})')
         return False
 
-    def land(self, timeout=600.0):
+    def land(self, timeout=900.0):
+        """Switch to LAND and wait until it is really on the ground.
+        Only trust the state while connected: on a heartbeat timeout MAVROS
+        publishes a 'disconnected' state with armed=False."""
         if not self.set_mode('LAND'):
             return False
         self.get_logger().info('Landing...')
-        ok = self.wait_until(lambda: not self.state.armed, timeout,
-                             'landed and disarmed')
+        ok = self.wait_until(
+            lambda: self.state.connected and not self.state.armed
+                    and self.altitude() < 0.5,
+            timeout, 'landed and disarmed')
         if ok:
             self.get_logger().info('Landed and disarmed')
         return ok
-
 
 def run(node_class):
     """Spin the node in a background thread and run its mission() in the main one."""

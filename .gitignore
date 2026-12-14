@@ -4,3 +4,4 @@ task5_ws/log/
 hello_from_container.txt
 __pycache__/
 *.pyc
+Modelo_Vtol_gimbal/

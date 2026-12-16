@@ -10,7 +10,7 @@ No QGroundControl, no Mission Planner, no manual MAVProxy commands.
 |---|---|---|---|
 | 1 | Iris quadcopter | Square with altitude steps (staircase: 6 → 8 → 10 → 12 m) | GUIDED mode, position setpoints |
 | 2 | Iris quadcopter | 8 points on a circle (R = 8 m) around a point of interest, yaw always pointing at it | GUIDED mode, setpoints + yaw computed every cycle |
-| 3 | ArduPlane QuadPlane (VTOL) | Vertical takeoff → transition → straight legs → return turn → vertical landing at home | AUTO mode, mission uploaded from Python |
+| 3 | ArduPlane QuadPlane (VTOL): the team's Gazebo VTOL model, and ArduPilot's built-in QuadPlane | Vertical takeoff → transition → straight legs → return turn → vertical landing at home | AUTO mode, mission uploaded from Python |
 
 ---
 
@@ -33,6 +33,8 @@ Everything runs inside the team's Docker environment (`AeroTec-ATLAS/caixa_magic
 ```
 atlas_task5/
 ├── README.md
+├── vtol_fix/
+│   └── gazebo-vtol-gimbal.parm    team VTOL parameter file with the airspeed fix (see section 8)
 └── task5_ws/                      ROS 2 workspace (build/ install/ log/ are git-ignored)
     └── src/atlas_missions/        ament_python package
         ├── setup.py               entry points (ros2 run atlas_missions <name>)
@@ -79,7 +81,20 @@ cd ~/atlas/task5_ws && source install/setup.bash
 ros2 run atlas_missions mission1      # or mission2
 ```
 
-### Mission 3 (ArduPilot built-in QuadPlane model)
+### Mission 3 (team Gazebo VTOL model)
+
+Copy `vtol_fix/gazebo-vtol-gimbal.parm` over `~/ardu_ws/src/ardupilot_gazebo/config/gazebo-vtol-gimbal.parm`, then rebuild it with `colcon build --packages-select ardupilot_gazebo` (once).
+
+```bash
+# Terminal 1
+ros2 launch ardupilot_gz_bringup vtol_test.launch.py rviz:=false
+# Terminal 2 – MAVROS (same command as above), then:
+ros2 param set /mavros/sys conn_timeout 60.0
+# Terminal 3
+ros2 run atlas_missions mission3
+```
+
+### Mission 3 (alternative: ArduPilot built-in QuadPlane model, no Gazebo)
 
 ```bash
 # Terminal 1 – SITL QuadPlane (no Gazebo)
@@ -121,13 +136,19 @@ Then the node sets AUTO, arms, and monitors `/mavros/mission/reached` plus the a
 ## 7. Results
 
 - **Mission 1:** completed several times, including after the robustness fixes (landing ≈ 190 s of real time at low simulation speed, consistent with the autopilot's own `Disarming motors` message).
-- **Mission 2:** completed. Heading error ≈ −3.5° during the circle, caused by the yaw controller lagging behind a continuously moving target.
+- **Mission 2:** completed. Heading error ≈ −3.1° to −3.5° during the circle, caused by the yaw controller lagging behind a continuously moving target.
+- **Mission 3 (team Gazebo VTOL):** completed after the airspeed fix below: VTOL takeoff, `Transition done`, all waypoints including the return turn, VTOL landing at home (`Mission 3 complete`, ≈ 16 min of real time). Altitude was held at ≈ 50 m during the whole cruise: MAVProxy reported no height change from the transition until the landing, and ArduPilot logged `VTOL airbrake … h=49.9` at the start of the approach. The quad-motor assist never triggered. Before the fix, the same mission sank to 14 m and needed `Alt assist` / `Angle assist … p=-32`.
 - **Mission 3 (built-in QuadPlane):** completed in ≈ 2.2 min: VTOL takeoff, `Transition done`, all waypoints, VTOL landing at home.
+- Videos of the three missions are attached to the delivery (sped up; the simulation ran at ~10–20 % of real time).
 
 ## 8. Known limitations
 
 1. **Slow simulation with Gazebo.** Under WSLg, Gazebo renders on the CPU, so the real-time factor dropped to ~8–18 % (≈ 100 % without Gazebo). Because ArduPilot sends heartbeats once per *simulated* second, MAVROS sometimes declared the link lost. Raising `conn_timeout` (`ros2 param set /mavros/sys conn_timeout 60.0`) helps.
 2. **Plane waypoint acceptance.** ArduPlane accepts a waypoint within `WP_RADIUS` (≈ 90 m by default), so "reached" is logged well before the aircraft is over the point. This is expected fixed-wing behaviour.
 3. **Flat-earth conversion.** North/east offsets are converted to latitude/longitude with a local flat-earth approximation. That's fine at this scale (< 1 km), but not for long routes.
-4. **Mission 3 with the team's Gazebo VTOL model (work in progress).** VTOL takeoff and transition work, and the mission is accepted and run in AUTO. After the transition, however, the aircraft slowly loses altitude in straight flight (55 m → ground, at ~9 m/s minimum airspeed) and crashes before the return turn. The logs rule out an autopilot reset. The likely cause is untuned fixed-wing cruise parameters (`TRIM_THROTTLE`, `THR_MAX`, `AIRSPEED_*`) and no airspeed sensor in the model. `Q_ASSIST_SPEED = -1` was needed to pass the pre-arm check, but it also disables quad-motor assistance. Next steps: read `throttle` in `/mavros/vfr_hud` during cruise to separate a thrust problem from a tuning problem, and enable `Q_ASSIST_SPEED`/`Q_ASSIST_ALT` as a safety net.
+4. **Team Gazebo VTOL: altitude loss in cruise (diagnosed and fixed).** On the first runs, the aircraft slowly lost altitude after the transition (55 m → ground) and crashed. What the logs showed:
+   - `ArduPilot controller has reset` was a packet-timing hiccup (`Drained n packets`), not an autopilot reboot. There were no boot messages during the flight.
+   - `/mavros/vfr_hud`: the world has **no wind**, yet the estimated airspeed differed from groundspeed by ~3 m/s, with the sign depending on the heading (east: airspeed 7.8 vs groundspeed 11.4, throttle 1.0; south: airspeed 11.2 vs groundspeed 9.8, throttle 0.25). The model has no airspeed sensor (`ARSPD_TYPE 0`), so ArduPilot *estimates* airspeed and that estimate invented a phantom wind. On some headings it believed it was below the 9 m/s minimum, so TECS applied full throttle and pitched down to gain speed (`Angle assist … p=-32`). That traded height for speed, and the aircraft sank.
+   - **Fix:** a simulated airspeed sensor, `ARSPD_TYPE 100` + `ARSPD_USE 1`. With the JSON/Gazebo backend, SITL computes it from Gazebo's true velocity. Also `Q_ASSIST_SPEED 8` + `Q_ASSIST_ALT 15` as a quad-motor safety net (`-1` disables it). See `vtol_fix/gazebo-vtol-gimbal.parm`.
+   - Side note: the original `.parm` file had no final newline, so a line appended with `>>` was glued into the last comment and silently ignored.
 5. **No plots yet.** Position and heading are only logged to the terminal. Next step: record with `ros2 bag` or use ArduPilot `.BIN` logs to plot the tracking error.
